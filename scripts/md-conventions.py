@@ -2,7 +2,7 @@
 """
 Markdown convention checker for this repo.
 
-Self-contained on purpose: charrette is meant to be cloned standalone with
+Self-contained on purpose: this repo is meant to be cloned standalone with
 no dependency on any other repo, so nothing here reaches outside this
 checkout to find it.
 

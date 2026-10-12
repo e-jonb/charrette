@@ -31,6 +31,12 @@ if [ -f .private-paths ]; then
     [ -n "$line" ] || continue
     case "$line" in
       dirname:*) continue ;;
+      # An `external:` label names a folder OUTSIDE the repo, located through
+      # the gitignored .private-sources. There is nothing to create here.
+      # Until 2026-10-11 this fell through to mkdir and created a folder
+      # literally named `external:<label>/` in the repo root on every clone -
+      # ungitignored, so anything written into it showed up as untracked.
+      external:*) continue ;;
       *.*)       continue ;;   # looks like a file, not a directory
     esac
     if [ ! -d "$line" ]; then

@@ -37,8 +37,8 @@
 # in the backup. If that matters for a given file, delete it in both places.
 #
 # ---------------------------------------------------------------------------
-# VENDORED COPY. Canonical lives in the Studio, at
-# solution-architect-studio/scripts/backup-private.sh (since 2026-09-20).
+# VENDORED COPY. The canonical copy lives in the architecture Studio this repo
+# was scaffolded from, at scripts/backup-private.sh there (since 2026-09-20).
 #
 # EDIT THE CANONICAL COPY, THEN PROPAGATE. Never edit a vendored copy in place:
 # that is the drift this comment exists to prevent, and it has happened - a

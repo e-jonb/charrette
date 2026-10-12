@@ -55,6 +55,32 @@ ERRORS=0
 PRIVATE_RE=''
 GUARDING=()   # human-readable, for the scan line
 MISSING=()    # declared but not on disk - a typo or a stale copy
+
+# `external:LABEL` declares a private folder OUTSIDE the repo; its location is
+# per machine, in the gitignored .private-sources (`label = path`), read the
+# same way backup-private.sh reads it. Until 2026-10-11 this hook treated the
+# label as a repo path: it guarded a folder named `external:LABEL` that should
+# never exist, and reported it "not on disk" on every commit - a false alarm,
+# and the kind people learn to ignore. Resolution decides what guarding means:
+#   outside the repo -> git cannot stage it at all; reported, nothing to block
+#   inside the repo  -> guarded exactly like a plain path
+#   unmapped/missing -> reported as such, never as a typo
+lookup_source() {
+  local want="$1" sline key val
+  [ -f .private-sources ] || return 1
+  while IFS= read -r sline; do
+    sline="${sline%%#*}"
+    case "$sline" in *=*) ;; *) continue ;; esac
+    key="$(printf '%s' "${sline%%=*}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    val="$(printf '%s' "${sline#*=}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [ "$key" = "$want" ]; then
+      printf '%s' "${val/#\~/$HOME}"
+      return 0
+    fi
+  done < .private-sources
+  return 1
+}
+
 if [ -f .private-paths ]; then
   while IFS= read -r line; do
     line="${line%%#*}"
@@ -69,6 +95,29 @@ if [ -f .private-paths ]; then
         # A dirname: entry names a convention, not a location. It legitimately
         # matches nothing in a repo that has not created one yet, so it is
         # never reported as missing.
+        ;;
+      external:*)
+        label="${line#external:}"
+        if ! src="$(lookup_source "$label")"; then
+          GUARDING+=("external:$label (not mapped on this machine)")
+        elif [ ! -d "$src" ]; then
+          GUARDING+=("external:$label (mapped, not found: $src)")
+        else
+          abs="$(cd "$src" && pwd -P)"; top="$(pwd -P)"
+          case "$abs/" in
+            "$top"/*)
+              rel="${abs#"$top"}"; rel="${rel#/}"
+              if [ -z "$rel" ]; then
+                GUARDING+=("external:$label (maps to the repo root itself - not guarded; fix .private-sources)")
+              else
+                path="$(printf '%s' "$rel" | sed 's/[][\.*^$(){}?+|]/\\&/g')"
+                PRIVATE_RE="${PRIVATE_RE:+$PRIVATE_RE|}^${path}(/|$)"
+                GUARDING+=("external:$label -> $rel (inside repo)")
+              fi
+              ;;
+            *) GUARDING+=("external:$label (outside repo)") ;;
+          esac
+        fi
         ;;
       *)
         raw="${line%/}"

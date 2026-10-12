@@ -64,6 +64,32 @@ fi
 # testing one tier: the repo this was written for declares `dirname:_private`
 # first, and the broken hook covered _private too - so a first-only test
 # passed against the exact hook it exists to catch.
+#
+# `external:LABEL` is a folder OUTSIDE the repo, located through the gitignored
+# .private-sources. It is resolved here exactly as the hook resolves it, and
+# tested for what actually protects it. Until 2026-10-11 this loop planted a
+# fixture at a repo path literally named `external:LABEL/`, which the hook duly
+# blocked - a PASS that proved nothing about the real folder, and a mkdir that
+# left the stray directory behind on every run.
+#   outside the repo -> PASS only after confirming git refuses to stage there
+#   inside the repo  -> tested like any plain path, at its real location
+#   unmapped/missing -> SKIP, and a SKIP is not a pass
+lookup_source() {
+  local want="$1" sline key val
+  [ -f .private-sources ] || return 1
+  while IFS= read -r sline; do
+    sline="${sline%%#*}"
+    case "$sline" in *=*) ;; *) continue ;; esac
+    key="$(printf '%s' "${sline%%=*}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    val="$(printf '%s' "${sline#*=}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    if [ "$key" = "$want" ]; then
+      printf '%s' "${val/#\~/$HOME}"
+      return 0
+    fi
+  done < .private-sources
+  return 1
+}
+
 PRIVS=()
 if [ -f .private-paths ]; then
   while IFS= read -r line; do
@@ -72,6 +98,48 @@ if [ -f .private-paths ]; then
     [ -n "$line" ] || continue
     case "$line" in
       dirname:*) PRIVS+=("${line#dirname:}") ;;
+      external:*)
+        label="${line#external:}"
+        if ! src="$(lookup_source "$label")"; then
+          echo "SKIP  path tier 'external:$label': not mapped in .private-sources on this"
+          echo "      machine, so its location is unknown. Not a pass."
+          fail=1; continue
+        fi
+        if [ ! -d "$src" ]; then
+          echo "SKIP  path tier 'external:$label': mapped to $src, which does not exist"
+          echo "      here. Not a pass."
+          fail=1; continue
+        fi
+        abs="$(cd "$src" && pwd -P)"; top="$(pwd -P)"
+        case "$abs/" in
+          "$top"/*)
+            rel="${abs#"$top"}"; rel="${rel#/}"
+            if [ -z "$rel" ]; then
+              echo "FAIL  path tier 'external:$label': maps to the repo root itself."
+              fail=1; continue
+            fi
+            PRIVS+=("$rel")   # inside the repo: exercise the hook at its real path
+            ;;
+          *)
+            # Outside the repo the hook has nothing to block, because git
+            # cannot stage the folder at all. Prove that rather than assume it:
+            # ask git to add a path there and require git's specific refusal.
+            # Nothing is written. A bare non-zero exit is NOT enough - git also
+            # fails on a file that does not exist, inside the repo or out, so
+            # only the "outside repository" message distinguishes the two.
+            ADD_OUT="$(git add -f -- "$abs/pii-selftest-path.md" 2>&1)"
+            if ! printf '%s' "$ADD_OUT" | grep -q 'outside repository'; then
+              git reset -q -- "$abs/pii-selftest-path.md" 2>/dev/null || true
+              echo "FAIL  path tier 'external:$label': git did not refuse a path under"
+              echo "      $abs as outside the repository. Got: $ADD_OUT"
+              fail=1
+            else
+              echo "PASS  path tier 'external:$label': resolves outside the repo, and git"
+              echo "      refuses to stage anything there"
+            fi
+            ;;
+        esac
+        ;;
       *)         PRIVS+=("${line%/}") ;;
     esac
   done < .private-paths

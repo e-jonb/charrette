@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PostToolUse hook: enforce markdown conventions on files Claude writes.
 #
-# Self-contained: reads only scripts/md-conventions.py from this repo. charrette
+# Self-contained: reads only scripts/md-conventions.py from this repo, which
 # is meant to be cloned standalone with no dependency on any other repo, so this
 # does not search siblings or parent directories the way a shared workspace copy
 # of this hook might.
