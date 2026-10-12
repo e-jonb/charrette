@@ -66,20 +66,34 @@ REPO_NAME="$(basename "$REPO_ROOT")"
 MANIFEST_MODE="full"
 DRY_RUN=0
 CHECK_ONLY=0
+# Set by --accept-missing=N: the number of private files the caller says they
+# deleted on purpose. See the tripwire for why it is a count and not a switch.
+ACCEPT_MISSING=""
 for arg in "$@"; do
   case "$arg" in
     --safe-manifest) MANIFEST_MODE="summary" ;;
     --no-manifest)   MANIFEST_MODE="none" ;;
     --dry-run)       DRY_RUN=1 ;;
     --check)         CHECK_ONLY=1 ;;
+    --accept-missing=*)
+      ACCEPT_MISSING="${arg#--accept-missing=}"
+      case "$ACCEPT_MISSING" in
+        ''|*[!0-9]*|0)
+          echo "--accept-missing needs a positive count, e.g. --accept-missing=2" >&2
+          exit 2 ;;
+      esac ;;
     -h|--help)
-      echo "usage: $0 [--check] [--safe-manifest|--no-manifest] [--dry-run]"
+      echo "usage: $0 [--check] [--accept-missing=N] [--safe-manifest|--no-manifest] [--dry-run]"
       echo
       echo "  --check          TRIPWIRE. Compare live private files against the count"
       echo "                   recorded in PRIVATE_MANIFEST.md and fail if any have"
       echo "                   gone missing. Copies nothing. Run it at session start."
       echo "                   Exit 0 OK, 1 files missing or config broken, 3 an"
       echo "                   external: source cannot be seen on this machine."
+      echo "  --accept-missing=N"
+      echo "                   You deleted N private files on purpose. Back up and"
+      echo "                   record the smaller count as the new baseline - only if"
+      echo "                   exactly N are missing. Any other number still fails."
       echo "  --safe-manifest  manifest lists directories and counts, not filenames"
       echo "  --no-manifest    do not write PRIVATE_MANIFEST.md"
       echo "  --dry-run        report what would be copied, copy nothing"
@@ -87,6 +101,11 @@ for arg in "$@"; do
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
+if [ -n "$ACCEPT_MISSING" ] && [ "$CHECK_ONLY" -eq 1 ]; then
+  echo "--accept-missing cannot be combined with --check: --check never writes a" >&2
+  echo "baseline, so there is nothing for it to accept. Run without --check." >&2
+  exit 2
+fi
 
 # ---------------------------------------------------------------- declaration
 if [ ! -f .private-paths ]; then
@@ -510,6 +529,14 @@ report_unseen() {
 #
 # It only ever complains about a DECREASE. Private content grows in normal
 # use, and a check that fires on growth gets switched off within a week.
+ACCEPTED=0
+if [ -n "$ACCEPT_MISSING" ] && [ ! -f "$REPO_ROOT/PRIVATE_MANIFEST.md" ]; then
+  echo >&2
+  echo "ERROR: --accept-missing=$ACCEPT_MISSING given, but there is no PRIVATE_MANIFEST.md," >&2
+  echo "       so there is no recorded count for anything to be missing from." >&2
+  echo "       Run again without it; that run records the first baseline." >&2
+  exit 1
+fi
 if [ -f "$REPO_ROOT/PRIVATE_MANIFEST.md" ]; then
   RECORDED="$(grep -oE '\*\*Total: [0-9]+ file' "$REPO_ROOT/PRIVATE_MANIFEST.md" 2>/dev/null | grep -oE '[0-9]+' | head -1)"
   SCOPE_NOTE=""
@@ -537,8 +564,30 @@ if [ -f "$REPO_ROOT/PRIVATE_MANIFEST.md" ]; then
       RECORDED=""
     fi
   fi
+  ACCEPTED=0
   if [ -n "$RECORDED" ] && [ "$TOTAL_FILES" -lt "$RECORDED" ]; then
     MISSING=$((RECORDED - TOTAL_FILES))
+  else
+    MISSING=0
+  fi
+  # A deliberate deletion needs a way through, and until 2026-10-11 there was
+  # none: the message below told the reader to "re-run without --check", and
+  # a run without --check reached this same block and exited 1 before writing
+  # the manifest. The only escape was hand-editing or moving the manifest -
+  # a way round the guard rather than through it.
+  #
+  # The way through is a COUNT, not a switch. "--accept-missing=2" accepts
+  # exactly two missing files. If three are gone, the run still stops: the
+  # third is a loss nobody chose, and a bare "--accept" would have hidden it
+  # inside the deletion someone did choose.
+  if [ "$MISSING" -gt 0 ] && [ -n "$ACCEPT_MISSING" ] && [ "$ACCEPT_MISSING" -eq "$MISSING" ]; then
+    echo
+    echo "ACCEPTED: $MISSING deliberate deletion(s), as stated by --accept-missing."
+    echo "          PRIVATE_MANIFEST.md recorded $RECORDED file(s); $TOTAL_FILES are present."
+    echo "          This run records $TOTAL_FILES as the new baseline. The mirror is"
+    echo "          additive, so the backup still holds the deleted files."
+    ACCEPTED=1
+  elif [ "$MISSING" -gt 0 ]; then
     echo
     echo "########################################################################" >&2
     echo "  PRIVATE FILES HAVE GONE MISSING" >&2
@@ -553,13 +602,46 @@ if [ -f "$REPO_ROOT/PRIVATE_MANIFEST.md" ]; then
     echo "  Backup location:" >&2
     echo "    $DEST" >&2
     echo "" >&2
+    if [ -n "$ACCEPT_MISSING" ]; then
+      echo "  --accept-missing=$ACCEPT_MISSING does not match: $MISSING file(s) are missing." >&2
+      echo "  Nothing was accepted. Find out which files account for the difference." >&2
+      echo "" >&2
+    fi
     echo "  If the deletion was not intentional, restore with:" >&2
+    # Whoever reads this is having a bad day and will paste what it says.
+    # A restore line that is wrong for the configured destination makes the
+    # tripwire worse than useless: it detects the disaster correctly and
+    # then misdirects the recovery.
+    #
+    # ONE LINE PER SOURCE, back to where that source lives. Until 2026-10-11
+    # this printed a single whole-destination copy into the repo root. That
+    # also copied archive/ into the repo, and for an `external:` source it
+    # restored the private files to <repo>/<label>/ - inside the working tree,
+    # not gitignored, one `git add` from being committed - instead of to the
+    # folder outside the repo they came from.
+    #
+    # --ignore-existing: restore what is gone, never overwrite what is there.
+    # A file edited since the last backup is newer than the backup's copy.
+    ridx=0
+    for rp in "${RESOLVED[@]}"; do
+      ras="${RESOLVED_AS[$ridx]}"; ridx=$((ridx + 1))
+      case "$rp" in /*) rto="$rp" ;; *) rto="$REPO_ROOT/$rp" ;; esac
+      if [ "$DEST_KIND" = "rclone" ]; then
+        if [ -d "$rp" ]; then
+          echo "    rclone copy \"$RCLONE_TARGET/live/$ras\" \"$rto\" --ignore-existing --progress" >&2
+        else
+          echo "    rclone copy \"$RCLONE_TARGET/live/$ras\" \"$(dirname "$rto")\" --ignore-existing --progress" >&2
+        fi
+      else
+        if [ -d "$rp" ]; then
+          echo "    rsync -a --ignore-existing \"$DEST/$ras/\" \"$rto/\"" >&2
+        else
+          echo "    rsync -a --ignore-existing \"$DEST/$ras\" \"$rto\"" >&2
+        fi
+      fi
+    done
+    echo "  Superseded versions are under archive/ in the backup, by date." >&2
     if [ "$DEST_KIND" = "rclone" ]; then
-      # Whoever reads this is having a bad day and will paste what it says.
-      # A restore line that is wrong for the configured destination makes the
-      # tripwire worse than useless: it detects the disaster correctly and
-      # then misdirects the recovery.
-      echo "    rclone copy \"$RCLONE_TARGET\" \"$REPO_ROOT\" --progress" >&2
       echo "" >&2
       echo "  THIS REMOTE IS ENCRYPTED. If rclone is not already configured on" >&2
       echo "  this machine, the copy is unreadable without BOTH secrets:" >&2
@@ -568,13 +650,23 @@ if [ -f "$REPO_ROOT/PRIVATE_MANIFEST.md" ]; then
       echo "  Both are in the password vault with the remote's own credentials." >&2
       echo "  Filenames are encrypted too, so browsing the storage provider's" >&2
       echo "  web interface will show nothing readable. That is expected." >&2
-    else
-      echo "    rsync -a \"$DEST/\" \"$REPO_ROOT/\"" >&2
     fi
     echo "" >&2
-    echo "  If it WAS intentional, re-run without --check to update the manifest." >&2
+    echo "  If it WAS intentional, say how many files you removed:" >&2
+    echo "    $0 --accept-missing=$MISSING" >&2
+    echo "  The run proceeds only if exactly that many are missing." >&2
     echo "########################################################################" >&2
     [ "${#UNSEEN[@]}" -gt 0 ] && report_unseen
+    exit 1
+  fi
+  # A count given when nothing is missing, or with no baseline to compare
+  # against, is refused rather than ignored. Left in a habitual command line it
+  # would otherwise sit there until the day it silently accepted a real loss.
+  if [ -n "$ACCEPT_MISSING" ] && [ "$ACCEPTED" -eq 0 ]; then
+    echo >&2
+    echo "ERROR: --accept-missing=$ACCEPT_MISSING given, but no files are missing" >&2
+    echo "       against PRIVATE_MANIFEST.md${RECORDED:+ (recorded $RECORDED, present $TOTAL_FILES)}." >&2
+    echo "       Nothing to accept. Run again without it." >&2
     exit 1
   fi
   # ---------------------------------------------------- staleness
