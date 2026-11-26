@@ -42,6 +42,22 @@ else
   fail=1
 fi
 
+# Same SSN at the top of a large file. Under pipefail, `printf | grep -q` lost
+# the match on any input over the ~64KB pipe buffer, so the hook waved large
+# files through. Small fixtures cannot see that, so this one is 200KB.
+{ printf '# fixture\n\nSSN: 123-45-6789\n'; head -c 200000 /dev/zero | tr '\0' 'a'; printf '\n'; } > "$HIGH"
+git add -f "$HIGH"
+./.githooks/pre-commit >/dev/null 2>&1
+st=$?
+git reset -q -- "$HIGH"; rm -f "$HIGH"
+if [ "$st" -ne 0 ]; then
+  echo "PASS  high severity, large file: an SSN atop 200KB of text was refused"
+else
+  echo "FAIL  high severity, large file: an SSN atop 200KB was allowed through."
+  echo "      The scans are losing matches to SIGPIPE - see has() in the hook."
+  fail=1
+fi
+
 printf '# fixture\n\nClinic: (513) 555-0142, front.desk@example.org\n' > "$LOW"
 git add -f "$LOW"
 OUT=$(./.githooks/pre-commit 2>&1); st=$?
@@ -55,6 +71,64 @@ elif [ "$st" -ne 0 ]; then
 else
   echo "FAIL  low severity: nothing was reported at all. The scan may not have run."
   fail=1
+fi
+
+# ---- owner-identifier tier ------------------------------------------------
+# Exact values from .pii-denylist block, digits match through any punctuation,
+# the allowlist cannot excuse them, and the refusal names the label without
+# echoing the value. Runs against a FIXTURE list, so no real identifier is ever
+# written to disk by this test.
+FAKE_DENY="$(mktemp)"; OWN="pii-selftest-owner.md"
+trap 'git reset -q -- "$HIGH" "$LOW" "$OWN" ${PROBE:+"$PROBE"} 2>/dev/null; rm -f "$HIGH" "$LOW" "$OWN" "$FAKE_DENY"' EXIT
+printf 'fixture name = Zebulon Quixote\nfixture phone = 5550001234\nfixture dob = 1911-02-03\nfixture tiny = Zeb\n' > "$FAKE_DENY"
+# The dob cases are written in forms OTHER than the listed one: a date listed
+# as ISO must still be caught as US-slashed or spelled out.
+for case in "name|Seen by zebulon QUIXOTE today" "phone|Call (555) 000-1234 after five" \
+            "dob|Born 2/3/1911 in the county" "dob|Born February 3, 1911"; do
+  label="${case%%|*}"; body="${case#*|}"
+  printf '# fixture\n\n%s\n' "$body" > "$OWN"; git add -f "$OWN"
+  OUT=$(PII_DENYLIST="$FAKE_DENY" ./.githooks/pre-commit 2>&1); st=$?
+  git reset -q -- "$OWN"; rm -f "$OWN"
+  if [ "$st" -ne 0 ] && printf '%s' "$OUT" | grep -q "fixture $label (owner identifier)"; then
+    if printf '%s' "$OUT" | grep -qiE 'zebulon|000-1234|5550001234|1911'; then
+      echo "FAIL  owner identifier ($label): blocked, but the refusal echoed the value."
+      fail=1
+    else
+      echo "PASS  owner identifier ($label): refused, label shown, value not echoed"
+    fi
+  else
+    echo "FAIL  owner identifier ($label): allowed through (exit $st)."
+    fail=1
+  fi
+done
+# A too-short entry must be skipped, not silently matched against every word.
+printf '# fixture\n\nThe zebra crossing\n' > "$OWN"; git add -f "$OWN"
+OUT=$(PII_DENYLIST="$FAKE_DENY" ./.githooks/pre-commit 2>&1); st=$?
+git reset -q -- "$OWN"; rm -f "$OWN"
+if [ "$st" -eq 0 ] && printf '%s' "$OUT" | grep -q 'under 4 characters were skipped'; then
+  echo "PASS  owner identifier (short entry): skipped with a notice, ordinary words not blocked"
+else
+  echo "FAIL  owner identifier (short entry): a 3-letter entry blocked an ordinary word, or was skipped silently."
+  fail=1
+fi
+rm -f "$FAKE_DENY"
+# Whether a missing list is a failure is per-repo data, not an edit to this
+# script: a repo that declares .pii-denylist in .private-paths has said it
+# holds owner identifiers, so a missing list there is a FAIL. Anywhere else it
+# is an honest SKIP that does not fail the run - a self-test that fails
+# permanently in repos with nothing to list is a self-test people stop reading.
+if [ -f .pii-denylist ] && grep -qE '^[^#].*=' .pii-denylist; then
+  echo "PASS  owner identifier: .pii-denylist is present and has entries"
+elif [ -f .private-paths ] && grep -qE '^[[:space:]]*\.pii-denylist[[:space:]]*(#|$)' .private-paths; then
+  echo "FAIL  owner identifier: .private-paths declares .pii-denylist but it is missing"
+  echo "      or empty on this machine, so the owner's real values are NOT being"
+  echo "      checked. Restore it from the private backup."
+  fail=1
+else
+  echo "SKIP  owner identifier: this repo declares no .pii-denylist, so no owner"
+  echo "      values are checked here. Not a pass, and not a failure: if this repo"
+  echo "      does hold the owner's identifiers, create the list and declare it in"
+  echo "      .private-paths."
 fi
 
 # ---- path tier ------------------------------------------------------------

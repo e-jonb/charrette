@@ -1,0 +1,23 @@
+# The owner's exact identifiers. Copy to .pii-denylist, fill in, and add
+# .pii-denylist to BOTH .gitignore and .private-paths. Never commit the real one.
+#
+# .githooks/pre-commit refuses any commit whose added lines contain a value
+# below, and prints only the label. Unlike the pattern tiers, the allowlist
+# cannot excuse these.
+#
+# Format: `label = value`, one per line. `#` comments on their own line only;
+# anything after the `=` is the value, including a trailing comment.
+#
+#   All digits (7+)   matched through any punctuation: list a phone bare
+#   A date            listed once in any form, caught in its other forms
+#   Anything else     case-insensitive substring: list FULL values. A first
+#                     name alone blocks every word containing it, and values
+#                     under 4 characters are skipped for that reason
+#
+# These are fixtures, not anyone's data.
+full legal name = Zebulon Aloysius Quixote
+legal name, alternate spelling = Zebulon Aloisius Quixote
+home address = 1234 Example Ridge Road
+date of birth = 1911-02-03
+personal email = zebulon.quixote@example.com
+mobile = 5550001234

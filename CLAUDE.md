@@ -192,6 +192,7 @@ Whether it is committed or gitignored is a separate question, decided by what th
 17. **If the solution will hold gitignored private content** – PII, credentials, real records – it also needs the private-content set, and it needs it from day one rather than after the first loss. **Copy all four scripts from this repo verbatim and mark them executable.** They are written to be identical in every repo that has them:
     - `scripts/backup-private.sh`, `.githooks/pre-commit`, `scripts/install-hooks.sh`, `scripts/test-pii-hook.sh`
     - `.private-paths` and `.pii-allowlist` – start from `templates/private-content/`, then **fill in `.private-paths` for this solution**. It declares what is irreplaceable, not what is merely ignored
+    - **A `.pii-denylist`, if the repo will hold the owner's own identifiers** (legal name, home address, date of birth, personal email or phone). Start from `.pii-denylist.example`, gitignore it, declare it in `.private-paths`. The pattern tiers only warn on addresses and phones, by design, so without an exact-value list those identifiers land behind notices nobody reads. Build each list per repo – never copy one across by default
     - The `.private-backup-dir` line in `.gitignore`
     - The **Private Content Backup** and **What can actually destroy private content** sections in `CLAUDE.md`
 

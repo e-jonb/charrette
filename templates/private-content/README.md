@@ -24,11 +24,12 @@ A commit hook cannot stop `rm`. Do not read a passing hook as "the private conte
 | File | What it does |
 |---|---|
 | `scripts/backup-private.sh` | Mirrors the declared paths to a backup directory. `--check` is a tripwire worth running at session start |
-| `.githooks/pre-commit` | Blocks anything staged from a private path, blocks SSNs and credentials, reports contact-shaped patterns without blocking |
+| `.githooks/pre-commit` | Blocks anything staged from a private path, blocks SSNs and credentials, blocks the owner's exact identifiers listed in `.pii-denylist`, reports contact-shaped patterns without blocking |
 | `scripts/install-hooks.sh` | Points git at `.githooks/`, recreates gitignored private directories after a clone, and tells the reader to prove the hook can fail |
-| `scripts/test-pii-hook.sh` | Proves it. Plants an SSN and expects a refusal, plants a clinic phone number and expects a report rather than a refusal |
+| `scripts/test-pii-hook.sh` | Proves it. Plants an SSN (small file and 200KB file) and expects a refusal, plants a clinic phone number and expects a report rather than a refusal, runs the owner-identifier tier against a fixture list, and plants a file behind every declared private path |
 | `.private-paths` | **The only file that should differ between repos.** Declares what is irreplaceable |
 | `.pii-allowlist` | Public institutional contacts that would otherwise trip the low-severity tier |
+| `.pii-denylist` | Optional, gitignored. The owner's exact identifiers – legal name, home address, date of birth, personal email or phone. Any added line containing one is refused. Start from `.pii-denylist.example` |
 
 ## The one rule
 
@@ -51,6 +52,8 @@ cp $FRAMEWORK/scripts/test-pii-hook.sh    scripts/
 mkdir -p .githooks && cp $FRAMEWORK/.githooks/pre-commit .githooks/
 cp $FRAMEWORK/templates/private-content/.private-paths .
 cp $FRAMEWORK/templates/private-content/.pii-allowlist .
+# only if this repo holds the owner's identifiers - see step 4
+# cp $FRAMEWORK/templates/private-content/.pii-denylist.example .pii-denylist
 chmod +x scripts/*.sh .githooks/pre-commit
 ```
 
@@ -59,10 +62,17 @@ Then, in order:
 1. **Edit `.private-paths`** for this solution. This is the step that matters and the only one that is not mechanical.
 2. Add `.private-backup-dir` to `.gitignore`, along with the private paths themselves.
 3. Run `./scripts/install-hooks.sh`.
-4. Run `./scripts/test-pii-hook.sh` and read the output. Both tiers should pass.
-5. Write the **Private Content Backup** and **What can actually destroy private content** sections into the solution's `CLAUDE.md`.
+4. **Decide whether this repo holds the owner's own identifiers.** If it does, copy `.pii-denylist.example` to `.pii-denylist`, fill in the real values, and add `.pii-denylist` to both `.gitignore` and `.private-paths`. Declaring it in `.private-paths` is what makes a missing list a test failure rather than a skip. Build each list for its repo; never copy one repo's list into another by default. A public repo is the strongest case for one, not the weakest.
+5. Run `./scripts/test-pii-hook.sh` and read the output. Every line should be PASS, except a SKIP on the owner-identifier line in a repo that declares no list.
+6. Write the **Private Content Backup** and **What can actually destroy private content** sections into the solution's `CLAUDE.md`.
 
-Step 4 is not optional. A scan whose passing result is "nothing found" is indistinguishable from a scan that never ran, and both print the same thing.
+Step 5 is not optional. A scan whose passing result is "nothing found" is indistinguishable from a scan that never ran, and both print the same thing.
+
+## Why the owner's identifiers get their own tier
+
+The pattern tiers can only guess. A street address or a phone number is usually an office, so it reports and does not block – and that is exactly how one records repo was found holding its owner's real home address, date of birth, full legal name and personal email in tracked files, each added months earlier behind a notice nobody read. Stricter patterns would not have fixed it; they would have blocked every clinic too. Exact values do: the hook knows the handful of strings that must never land, and refuses them by name.
+
+The refusal prints the label, never the value, so the error message cannot itself leak what it caught. The allowlist cannot excuse an entry. Digits match through any punctuation, a date is caught in its other common written forms, and short text entries are skipped rather than blocking every word that contains them – so list full values. Only file content is scanned: a pre-commit hook never sees the commit message or the author line.
 
 ## Tuning it for your domain
 

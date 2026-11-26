@@ -33,6 +33,27 @@
 #    blocked nothing, and printed a reassuring scan line while doing it. Same principle backup-private.sh already follows:
 #    per-repo variation lives in .private-paths, which is data.
 #
+# 4. THE OWNER'S OWN IDENTIFIERS BLOCK. Patterns can only guess, so a street
+#    address stays a notice - and that is exactly how one records repo was
+#    found holding its owner's home address, date of birth, full legal name
+#    and personal email in tracked files, each added months earlier behind a
+#    notice nobody read. The fix is exact values, not stricter patterns: list
+#    them in the gitignored .pii-denylist (`label = value`, one per line, `#`
+#    comments on their own line only) and any added line that contains one is
+#    refused. The allowlist does not apply, and the hook prints the label,
+#    never the value, so the refusal does not itself leak it.
+#    - All-digit values (7+ digits) match through dashes, spaces, dots,
+#      slashes or parentheses: list a phone as 6145550123 and every common
+#      formatting of it is caught.
+#    - A date (1975-03-14 or 3/14/1975) is expanded into its common written
+#      forms: digit orders YMD and MDY, padded or not, and "March 14, 1975" /
+#      "14 March 1975" / "Mar 14, 1975". Listing one form catches the others.
+#    - Everything else is a case-insensitive substring, so list FULL values.
+#      A first name alone blocks every word containing it. Text values shorter
+#      than 4 characters are skipped, with a notice, for that reason.
+#    - Only file content is scanned. A pre-commit hook never sees the commit
+#      message or the author line.
+#
 # Override a false positive: ALLOW_PII=1 git commit ...
 # Escalate warnings to blocks: PII_STRICT=1 git commit ...
 
@@ -40,6 +61,8 @@ set -uo pipefail
 
 ALLOW_PII="${ALLOW_PII:-0}"
 PII_STRICT="${PII_STRICT:-0}"
+# The self-test points this at a fixture list so it never handles real values.
+PII_DENYLIST="${PII_DENYLIST:-.pii-denylist}"
 
 STAGED="$(git diff --cached --name-only --diff-filter=ACM)"
 [ -n "$STAGED" ] || exit 0
@@ -178,6 +201,63 @@ ADDR_RE='[0-9]{1,5}[[:space:]]+[A-Z][a-z]+([[:space:]]+[A-Z][a-z]+){0,3}[[:space
 
 BLOCKS=(); WARNS=(); SCANNED=0; ADDED_LINES=0
 
+# Every scan pipes text into this, never into `grep -q`. Under pipefail,
+# `printf | grep -q` returns 141 when the added text is over ~64KB: grep exits
+# at the first match, printf dies writing to the closed pipe, and the pipeline
+# reports failure - so a large file with an SSN near the top was waved through.
+# Every copy of this hook before 2026-11-26 has the bug.
+has() { grep "$@" >/dev/null; }
+
+# ---- owner identifiers (exact values, always blocking) ----------------------
+DENY_LABELS=(); DENY_VALUES=(); DENY_DIGITS=(); DENY_COUNT=0; DENY_SHORT=()
+MONTHS=(x January February March April May June July August September October November December)
+deny_add() {    # $1 = label, $2 = value, $3 = 1 for a digits-only match
+  DENY_LABELS+=("$1"); DENY_VALUES+=("$2"); DENY_DIGITS+=("$3")
+}
+if [ -f "$PII_DENYLIST" ]; then
+  while IFS= read -r dline; do
+    case "$dline" in ''|'#'*) continue ;; *=*) ;; *) continue ;; esac
+    dlab="$(printf '%s' "${dline%%=*}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    dval="$(printf '%s' "${dline#*=}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    [ -n "$dval" ] || continue
+    y=''; m=''; d=''
+    if [[ "$dval" =~ ^([0-9]{4})[-/.]([0-9]{1,2})[-/.]([0-9]{1,2})$ ]]; then
+      y="${BASH_REMATCH[1]}"; m="${BASH_REMATCH[2]}"; d="${BASH_REMATCH[3]}"
+    elif [[ "$dval" =~ ^([0-9]{1,2})[-/.]([0-9]{1,2})[-/.]([0-9]{4})$ ]]; then
+      m="${BASH_REMATCH[1]}"; d="${BASH_REMATCH[2]}"; y="${BASH_REMATCH[3]}"
+    fi
+    if [ -n "$y" ] && [ $((10#$m)) -ge 1 ] && [ $((10#$m)) -le 12 ] && [ $((10#$d)) -ge 1 ] && [ $((10#$d)) -le 31 ]; then
+      m=$((10#$m)); d=$((10#$d)); mm="$(printf '%02d' "$m")"; dd="$(printf '%02d' "$d")"
+      mon="${MONTHS[$m]}"; mo3="$(printf '%s' "$mon" | cut -c1-3)"
+      for v in "$y$mm$dd" "$mm$dd$y" "$m$d$y" "$y$m$d"; do deny_add "$dlab" "$v" 1; done
+      for v in "$mon $d, $y" "$mon $d $y" "$d $mon $y" "$mo3 $d, $y" "$mo3 $d $y" "$d $mo3 $y"; do deny_add "$dlab" "$v" 0; done
+    elif printf '%s' "$dval" | grep -qE '^[0-9]{7,}$'; then
+      deny_add "$dlab" "$dval" 1
+    elif [ "${#dval}" -lt 4 ]; then
+      DENY_SHORT+=("$dlab"); continue
+    else
+      deny_add "$dlab" "$dval" 0
+    fi
+    DENY_COUNT=$((DENY_COUNT + 1))
+  done < "$PII_DENYLIST"
+fi
+deny_scan() {   # $1 = text, $2 = file. Appends "file: label" to BLOCKS.
+  local text="$1" file="$2" i runs hit seen="|"
+  [ "${#DENY_VALUES[@]}" -gt 0 ] || return 0
+  runs="$(printf '%s' "$text" | grep -oE '[0-9][0-9 ()./-]{4,}[0-9]' | tr -cd '0-9\n')"
+  for i in "${!DENY_VALUES[@]}"; do
+    case "$seen" in *"|${DENY_LABELS[$i]}|"*) continue ;; esac   # a date has several forms; report it once
+    if [ "${DENY_DIGITS[$i]}" = 1 ]; then
+      printf '%s' "$runs" | has -F -- "${DENY_VALUES[$i]}"; hit=$?
+    else
+      printf '%s' "$text" | has -iF -- "${DENY_VALUES[$i]}"; hit=$?
+    fi
+    if [ "$hit" -eq 0 ]; then
+      BLOCKS+=("$file: ${DENY_LABELS[$i]} (owner identifier)"); seen="$seen${DENY_LABELS[$i]}|"
+    fi
+  done
+}
+
 while IFS= read -r FILE; do
   [ -n "$FILE" ] || continue
   case "$FILE" in
@@ -191,13 +271,14 @@ while IFS= read -r FILE; do
 
   SCANNED=$((SCANNED + 1))
   ADDED_LINES=$((ADDED_LINES + $(printf '%s\n' "$ADDED" | wc -l | tr -d ' ')))
+  deny_scan "$ADDED" "$FILE"     # before the allowlist: it cannot excuse these
   ADDED="$(strip_allowed "$ADDED")"
 
-  printf '%s' "$ADDED" | grep -qE  "$SSN_RE"   && BLOCKS+=("$FILE: SSN")
-  printf '%s' "$ADDED" | grep -qiE "$CRED_RE"  && BLOCKS+=("$FILE: credential")
-  printf '%s' "$ADDED" | grep -qE  "$EMAIL_RE" && WARNS+=("$FILE: email")
-  printf '%s' "$ADDED" | grep -qE  "$PHONE_RE" && WARNS+=("$FILE: phone")
-  printf '%s' "$ADDED" | grep -qE  "$ADDR_RE"  && WARNS+=("$FILE: street address")
+  printf '%s' "$ADDED" | has -E "$SSN_RE"   && BLOCKS+=("$FILE: SSN")
+  printf '%s' "$ADDED" | has -iE "$CRED_RE" && BLOCKS+=("$FILE: credential")
+  printf '%s' "$ADDED" | has -E "$EMAIL_RE" && WARNS+=("$FILE: email")
+  printf '%s' "$ADDED" | has -E "$PHONE_RE" && WARNS+=("$FILE: phone")
+  printf '%s' "$ADDED" | has -E "$ADDR_RE"  && WARNS+=("$FILE: street address")
 done <<< "$STAGED"
 
 # The scan line reports SCOPE, not just result. A hook pointed at nothing
@@ -206,7 +287,11 @@ done <<< "$STAGED"
 # have. Saying what is guarded makes the misconfiguration visible every commit.
 GUARD_LIST=""
 for g in ${GUARDING+"${GUARDING[@]}"}; do GUARD_LIST="${GUARD_LIST:+$GUARD_LIST, }$g"; done
-echo "pii-scan: $ADDED_LINES added line(s) across $SCANNED file(s); guarding [$GUARD_LIST]; ${#ALLOWLIST[@]} allowlist entr(ies)."
+if [ -f "$PII_DENYLIST" ]; then DENY_NOTE="$DENY_COUNT owner identifier(s) blocked"; else DENY_NOTE="no .pii-denylist - owner identifiers NOT checked"; fi
+if [ "${#DENY_SHORT[@]}" -gt 0 ]; then
+  echo "NOTICE - .pii-denylist entries under 4 characters were skipped (they would block ordinary words): ${DENY_SHORT[*]}"
+fi
+echo "pii-scan: $ADDED_LINES added line(s) across $SCANNED file(s); guarding [$GUARD_LIST]; ${#ALLOWLIST[@]} allowlist entr(ies); $DENY_NOTE."
 
 if [ "${#MISSING[@]}" -gt 0 ]; then
   echo
@@ -225,6 +310,8 @@ if [ "${#BLOCKS[@]}" -gt 0 ]; then
   echo >&2
   echo "An SSN or credential does not belong in this repo at all - not even in" >&2
   echo "a _private/ folder. Credentials belong in the password manager." >&2
+  echo "An owner identifier goes in as its placeholder (see CLAUDE.md), and the" >&2
+  echo "real value only in a private path." >&2
   ERRORS=$((ERRORS + 1))
 fi
 
