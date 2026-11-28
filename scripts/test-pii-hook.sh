@@ -58,6 +58,34 @@ else
   fail=1
 fi
 
+# Large file that REPEATS an allowlisted entry, under a wall-clock bound. The
+# allowlist step once used bash pattern substitution, which on macOS bash 3.2
+# is super-linear whenever the entry occurs: a 160KB file hung the hook for
+# 30+ minutes. The SSN case above cannot see that - its fixture contains no
+# allowlisted text. The bound is enforced here rather than with `timeout`,
+# which older macOS does not ship.
+FAKE_ALLOW="$(mktemp)"; printf 'Front Desk Example Clinic\n' > "$FAKE_ALLOW"
+yes 'Seen at Front Desk Example Clinic today, nothing private here.' | head -n 2500 > "$HIGH"
+git add -f "$HIGH"
+PII_ALLOWLIST="$FAKE_ALLOW" ./.githooks/pre-commit >/dev/null 2>&1 &
+hpid=$!; waited=0
+while kill -0 "$hpid" 2>/dev/null && [ "$waited" -lt 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+if kill -0 "$hpid" 2>/dev/null; then
+  kill "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null
+  echo "FAIL  allowlist, large file: 150KB repeating an allowlisted entry took over"
+  echo "      10s. Large commits will hang with no output - see strip_allowed()."
+  fail=1
+else
+  wait "$hpid"; st=$?
+  if [ "$st" -eq 0 ]; then
+    echo "PASS  allowlist, large file: 150KB repeating an allowlisted entry scanned in under 10s"
+  else
+    echo "FAIL  allowlist, large file: finished, but refused clean text (exit $st)."
+    fail=1
+  fi
+fi
+git reset -q -- "$HIGH"; rm -f "$HIGH" "$FAKE_ALLOW"
+
 printf '# fixture\n\nClinic: (513) 555-0142, front.desk@example.org\n' > "$LOW"
 git add -f "$LOW"
 OUT=$(./.githooks/pre-commit 2>&1); st=$?
@@ -79,7 +107,7 @@ fi
 # echoing the value. Runs against a FIXTURE list, so no real identifier is ever
 # written to disk by this test.
 FAKE_DENY="$(mktemp)"; OWN="pii-selftest-owner.md"
-trap 'git reset -q -- "$HIGH" "$LOW" "$OWN" ${PROBE:+"$PROBE"} 2>/dev/null; rm -f "$HIGH" "$LOW" "$OWN" "$FAKE_DENY"' EXIT
+trap 'git reset -q -- "$HIGH" "$LOW" "$OWN" ${PROBE:+"$PROBE"} 2>/dev/null; rm -f "$HIGH" "$LOW" "$OWN" "$FAKE_DENY" "${FAKE_ALLOW:-}"' EXIT
 printf 'fixture name = Zebulon Quixote\nfixture phone = 5550001234\nfixture dob = 1911-02-03\nfixture tiny = Zeb\n' > "$FAKE_DENY"
 # The dob cases are written in forms OTHER than the listed one: a date listed
 # as ISO must still be caught as US-slashed or spelled out.

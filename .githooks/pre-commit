@@ -63,6 +63,7 @@ ALLOW_PII="${ALLOW_PII:-0}"
 PII_STRICT="${PII_STRICT:-0}"
 # The self-test points this at a fixture list so it never handles real values.
 PII_DENYLIST="${PII_DENYLIST:-.pii-denylist}"
+PII_ALLOWLIST="${PII_ALLOWLIST:-.pii-allowlist}"
 
 STAGED="$(git diff --cached --name-only --diff-filter=ACM)"
 [ -n "$STAGED" ] || exit 0
@@ -178,16 +179,33 @@ fi
 
 # ---- allowlist --------------------------------------------------------------
 ALLOWLIST=()
-if [ -f .pii-allowlist ]; then
+if [ -f "$PII_ALLOWLIST" ]; then
   while IFS= read -r AL; do
     case "$AL" in ''|'#'*) continue ;; esac
     ALLOWLIST+=("$AL")
-  done < .pii-allowlist
+  done < "$PII_ALLOWLIST"
 fi
+# One awk pass, literal matching with index(). Not bash's ${text//"$entry"/}:
+# on macOS /bin/bash 3.2 that substitution is super-linear whenever the entry
+# actually occurs, so a 160KB file containing an allowlisted clinic hung the
+# hook for 30+ minutes with no output (found 2026-11-26). awk reads the same
+# file under the same rules - blank and `#` lines skipped, entries literal.
 strip_allowed() {
-  local text="$1" entry
-  for entry in ${ALLOWLIST+"${ALLOWLIST[@]}"}; do text="${text//"$entry"/}"; done
-  printf '%s' "$text"
+  if [ "${#ALLOWLIST[@]}" -eq 0 ]; then printf '%s' "$1"; return; fi
+  printf '%s\n' "$1" | PII_ALLOW_FILE="$PII_ALLOWLIST" awk '
+    BEGIN {
+      f = ENVIRON["PII_ALLOW_FILE"]; n = 0
+      while ((getline l < f) > 0) { if (l == "" || substr(l, 1, 1) == "#") continue; e[++n] = l }
+    }
+    {
+      line = $0
+      for (i = 1; i <= n; i++) {
+        out = ""; L = length(e[i])
+        while ((p = index(line, e[i])) > 0) { out = out substr(line, 1, p - 1); line = substr(line, p + L) }
+        line = out line
+      }
+      print line
+    }'
 }
 
 # ---- patterns ---------------------------------------------------------------
