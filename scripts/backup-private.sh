@@ -237,6 +237,22 @@ UNSEEN_WHY=()
 # `.private-sources` is the source-side twin of `.private-backup-dir`: one
 # `label = path` per line, `#` comments, `~` expanded. Read lazily so a repo
 # declaring no external labels never needs the file to exist.
+# Office lock and scratch files: Word/Excel/PowerPoint owner files (`~$name`),
+# LibreOffice locks (`.~lock.name#`) and Word's own temporaries (`~WR*.tmp`).
+# They exist only while a document is open. Counting one and then closing the
+# document reads as a lost file, which is how a healthy repo's tripwire fired
+# on 2026-12-27. They are neither counted nor copied, and every run says how
+# many it skipped. The two arrays are the same list in two syntaxes: change
+# them together.
+#
+# Editor swap files are NOT here on purpose. They can hold unsaved work.
+#
+# Adding a pattern changes what counts as a file. Before shipping one, check
+# that no repo currently holds a match, or its tripwire will fire on the
+# difference. That was checked for these on 2026-12-27.
+NOT_TEMP=( -not -name '~$*' -not -name '.~lock.*#' -not -name '~WR*.tmp' )
+COPY_EXCLUDES=( --exclude '~$*' --exclude '.~lock.*#' --exclude '~WR*.tmp' )
+
 # Logical size, not allocated blocks. `du` reports blocks, and a cloud-evicted
 # file has none - a 2 MB file that the provider has offloaded reads as 0 B,
 # verified 2026-09-23 with Optimize Mac Storage on. That made the manifest's
@@ -247,7 +263,7 @@ UNSEEN_WHY=()
 logical_size() {
   local b
   if [ -d "$1" ]; then
-    b=$(find "$1" -type f -exec stat -f '%z' {} \; 2>/dev/null | awk '{s+=$1} END {print s+0}')
+    b=$(find "$1" -type f "${NOT_TEMP[@]}" -exec stat -f '%z' {} \; 2>/dev/null | awk '{s+=$1} END {print s+0}')
   else
     b=$(stat -f '%z' "$1" 2>/dev/null || echo 0)
   fi
@@ -403,6 +419,7 @@ if [ "${#DUPES[@]}" -gt 0 ]; then
 fi
 
 TOTAL_FILES=0
+TEMP_SKIPPED=0
 EMPTY_PATHS=()
 i=0
 for p in ${RESOLVED+"${RESOLVED[@]}"}; do
@@ -412,7 +429,9 @@ for p in ${RESOLVED+"${RESOLVED[@]}"}; do
     # and tripped "PRIVATE FILES HAVE GONE MISSING" on a repo holding SSNs,
     # because the recorded baseline counted them. Changing what counts as a
     # file silently re-baselines every repo's tripwire. Not worth it.
-    n=$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')
+    n=$(find "$p" -type f "${NOT_TEMP[@]}" 2>/dev/null | wc -l | tr -d ' ')
+    all=$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')
+    TEMP_SKIPPED=$((TEMP_SKIPPED + all - n))
   else
     n=1
   fi
@@ -428,6 +447,9 @@ done
 
 echo
 echo "declared: ${#DECLARED[@]} pattern(s) -> resolved: ${#RESOLVED[@]} path(s), $TOTAL_FILES file(s)"
+if [ "$TEMP_SKIPPED" -gt 0 ]; then
+  echo "skipped:  $TEMP_SKIPPED Office lock/temp file(s), not counted or copied"
+fi
 
 # A backup that reports success having copied nothing is the failure mode this
 # whole workspace keeps rediscovering. Zero is always an anomaly worth an exit
@@ -892,7 +914,7 @@ else
       # is missing a folder invites "what was in there?" at exactly the
       # moment nobody can answer it. An empty directory can also carry
       # intent - a placeholder someone made on purpose.
-      if rclone copy "$p" "$rc_dest" --create-empty-src-dirs --backup-dir "$rc_archive" 2>&1; then
+      if rclone copy "$p" "$rc_dest" "${COPY_EXCLUDES[@]}" --create-empty-src-dirs --backup-dir "$rc_archive" 2>&1; then
         COPIED=$((COPIED + 1))
       else
         echo "  ERROR: rclone copy failed for $p" >&2
@@ -924,7 +946,7 @@ else
       # where a future restore could grab the stale copy. Not worth the
       # symmetry. RECOVERY.md states both layouts.
       mkdir -p "$(dirname "$rs_archive")"
-      if rsync -a --backup --backup-dir="$rs_archive" "$src_arg" "$target/" 2>/dev/null; then
+      if rsync -a "${COPY_EXCLUDES[@]}" --backup --backup-dir="$rs_archive" "$src_arg" "$target/" 2>/dev/null; then
         COPIED=$((COPIED + 1))
       else
         echo "  WARNING: rsync failed for $p" >&2
@@ -1021,7 +1043,7 @@ if [ "$MANIFEST_MODE" != "none" ] && [ "$DRY_RUN" -eq 0 ]; then
     for p in "${RESOLVED[@]}"; do
       as="${RESOLVED_AS[$mi]}"; mi=$((mi + 1))
       if [ -d "$p" ]; then
-        n=$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')
+        n=$(find "$p" -type f "${NOT_TEMP[@]}" 2>/dev/null | wc -l | tr -d ' ')
       else
         n=1
       fi
@@ -1035,9 +1057,9 @@ if [ "$MANIFEST_MODE" != "none" ] && [ "$DRY_RUN" -eq 0 ]; then
       for p in "${RESOLVED[@]}"; do
         as="${RESOLVED_AS[$si]}"; si=$((si + 1))
         if [ -d "$p" ]; then
-          n=$(find "$p" -type f 2>/dev/null | wc -l | tr -d ' ')
+          n=$(find "$p" -type f "${NOT_TEMP[@]}" 2>/dev/null | wc -l | tr -d ' ')
           sz=$(logical_size "$p")
-          nw=$(find "$p" -type f -exec stat -f '%Sm' -t '%Y-%m-%d' {} \; 2>/dev/null | sort | tail -1)
+          nw=$(find "$p" -type f "${NOT_TEMP[@]}" -exec stat -f '%Sm' -t '%Y-%m-%d' {} \; 2>/dev/null | sort | tail -1)
         else
           n=1; sz=$(logical_size "$p"); nw=$(stat -f '%Sm' -t '%Y-%m-%d' "$p" 2>/dev/null)
         fi
@@ -1050,7 +1072,7 @@ if [ "$MANIFEST_MODE" != "none" ] && [ "$DRY_RUN" -eq 0 ]; then
       for p in "${RESOLVED[@]}"; do
         as="${RESOLVED_AS[$fi_]}"; fi_=$((fi_ + 1))
         if [ -d "$p" ]; then
-          find "$p" -type f -not -name '.DS_Store' 2>/dev/null | sort | while IFS= read -r f; do
+          find "$p" -type f -not -name '.DS_Store' "${NOT_TEMP[@]}" 2>/dev/null | sort | while IFS= read -r f; do
             echo "| \`$as${f#$p}\` | $(logical_size "$f") | $(stat -f '%Sm' -t '%Y-%m-%d' "$f" 2>/dev/null) |"
           done
         else
