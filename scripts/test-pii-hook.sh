@@ -193,11 +193,13 @@ lookup_source() {
 }
 
 PRIVS=()
+DECLARED_ANY=0
 if [ -f .private-paths ]; then
   while IFS= read -r line; do
     line="${line%%#*}"
     line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     [ -n "$line" ] || continue
+    DECLARED_ANY=1
     case "$line" in
       dirname:*) PRIVS+=("${line#dirname:}") ;;
       external:*)
@@ -246,9 +248,19 @@ if [ -f .private-paths ]; then
     esac
   done < .private-paths
 fi
-[ "${#PRIVS[@]}" -gt 0 ] || PRIVS=("_private")
+# Fall back to `_private` only when nothing is declared, which is when the
+# hook itself falls back to it. A repo whose every declaration is `external:`
+# outside the repo has had each one tested above and has no in-repo path left
+# to plant behind. Until 2026-12-05 the fallback fired there too: one repo
+# keeps `_private` as a symlink into its external folder, so the planted probe
+# went INTO the real shared folder, git refused it as "beyond a symbolic link"
+# before the hook ran, and the run reported FAIL against a hook that had
+# nothing to block. A false failure trains people to stop reading this output.
+if [ "${#PRIVS[@]}" -eq 0 ] && [ "$DECLARED_ANY" -eq 0 ]; then
+  PRIVS=("_private")
+fi
 
-for PRIV in "${PRIVS[@]}"; do
+for PRIV in ${PRIVS[@]+"${PRIVS[@]}"}; do
   case "$PRIV" in
     *.*) PROBE="$PRIV" ;;          # a declared file, not a directory
     *)   PROBE="$PRIV/pii-selftest-path.md" ;;
