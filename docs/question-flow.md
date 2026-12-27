@@ -326,7 +326,7 @@ At the end of every architecture session, always do:
 
 3. **Ask about knowledge capture:**
 > "Did anything come up in this session that's worth capturing for future reference? Business context I should remember, or technical lessons that would help next time?"
-If yes, append to `knowledge/lessons-learned.md` or `knowledge/business-context.md` as appropriate.
+If yes: business context goes in `knowledge/business-context.md`. For a lesson, write the full entry at the top of the matching topic file in `knowledge/lessons/`, then update the one-line rule in `knowledge/lessons-learned.md`: add the date to an existing rule if one covers it, or add a new line if none does.
 
 4. **Ask about org profile updates:**
 > "Should any of what we discussed update the organization profile? New systems, changed standards, updated team info?"

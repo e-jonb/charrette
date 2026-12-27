@@ -50,15 +50,17 @@ For executive-facing content in generated docs: lead with the conclusion/recomme
 
 If you work across multiple machines, run `./scripts/sync.sh` first to sync from your remote before touching any files – starting from a stale state on a secondary machine leads to decisions made on outdated context. Push at the end of every session so the next machine picks up cleanly. Skip this if you only ever work from one machine.
 
-Use the script rather than a bare `git pull`: in a repo with submodules, `git pull` can report "Already up to date" while a submodule sits months behind its own upstream. See the Multi-Machine Sync entry in `knowledge/lessons-learned.md` for why, and for the section text to put in each generated repo's CLAUDE.md.
+Use the script rather than a bare `git pull`: in a repo with submodules, `git pull` can report "Already up to date" while a submodule sits months behind its own upstream. See the Multi-machine sync entry in `knowledge/lessons/git-and-sync.md` for why, and for the section text to put in each generated repo's CLAUDE.md.
 
-At the start of EVERY new architecture session, read the following files before responding:
+At the start of EVERY new architecture session, run `./scripts/check-init-size.sh`, then read the following files before responding. Use the Read tool, one file per call – shell output can get cut to a short preview that looks like a full read:
 
 1. `docs/question-flow.md` — the phased conversation template
 2. `docs/organization-profile.md` — your org context (skip for professional workspace sessions)
-3. `knowledge/lessons-learned.md` — patterns and gotchas from past sessions
+3. `knowledge/lessons-learned.md` – one line per rule from past sessions. The full entries are in `knowledge/lessons/`; open the topic file when a rule bears on the work in hand, not at session start
 4. `knowledge/business-context.md` — deeper organizational understanding
-5. `solutions/index.md` — registry of past solutions
+5. `solutions/index.md` – registry of past solutions
+
+**If a file fails to load, or loads only in part, say so.** Read it in pieces if you can. If any of it is still missing, or a script above failed, put one line above the routing question naming the file or script and what went wrong. A session that quietly runs without its own knowledge base looks exactly like one that has it.
 
 **Professional workspaces:** Solutions with `workspace: professional` in the index have a client context file at `contexts/[client].md`. Load that instead of `docs/organization-profile.md` for those sessions.
 
@@ -66,7 +68,7 @@ At the start of EVERY new architecture session, read the following files before 
 
 ### Session Routing — Always Ask First
 
-After reading the initialization files, your very first response to the user is always the session routing question — no exceptions, no preamble:
+After reading the initialization files, your very first response to the user is always the session routing question, with no preamble. The one exception is the load-failure line above:
 
 ---
 
@@ -182,7 +184,7 @@ Whether it is committed or gitignored is a separate question, decided by what th
 7. `docs/DEVELOPMENT_ROADMAP.md` — phased build plan with deliverables, exit criteria, and starting prompts (always for Full Path solutions)
 8. `docs/agents/architect.md` – Tactical Architect skill (always). Must include a **session-start sequence** and an **end-of-session write**, not just the escalation guide. Without them the TA cold-starts context-blind every session and its work never finds its way back here. See **Tactical Architect Session Lifecycle** below for what both contain
 9. `docs/agents/[other-roles].md` — other agent skills as needed
-10. `CLAUDE.md` – project context for the solution repo. Include a **Multi-Machine Sync** section (if the user works across multiple machines) and a **Memory Graduation** section (always) – see the entries of those names in `knowledge/lessons-learned.md` for both patterns and ready-to-adapt section text. When you write a Multi-Machine Sync section, also copy `scripts/sync.sh` from this repo into the solution repo and mark it executable – the section tells the reader to run it, so it has to exist. **If the solution has source data (item 0), add a short Source Data section too**: where it lives in the repo, that its README says which files are real, and that it is frozen – the project replaces that source, it does not extend it. Also copy the **Corrections Reach Every Copy**, **Fetching Pages and Driving a Browser** and **Outside Services** sections from this file verbatim, with the repo's own name in the User-Agent example. A rule that lives only in this workspace reaches no Tactical Architect: the agent making a fix reads its own repo's `CLAUDE.md`, never this one or `knowledge/lessons-learned.md`
+10. `CLAUDE.md` – project context for the solution repo. Include a **Multi-Machine Sync** section (if the user works across multiple machines) and a **Memory Graduation** section (always) – see the entries of those names in `knowledge/lessons/git-and-sync.md` and `knowledge/lessons/process.md` for both patterns and ready-to-adapt section text. When you write a Multi-Machine Sync section, also copy `scripts/sync.sh` from this repo into the solution repo and mark it executable – the section tells the reader to run it, so it has to exist. **If the solution has source data (item 0), add a short Source Data section too**: where it lives in the repo, that its README says which files are real, and that it is frozen – the project replaces that source, it does not extend it. Also copy the **Corrections Reach Every Copy**, **Fetching Pages and Driving a Browser** and **Outside Services** sections from this file verbatim, with the repo's own name in the User-Agent example. A rule that lives only in this workspace reaches no Tactical Architect: the agent making a fix reads its own repo's `CLAUDE.md`, never this one or anything in `knowledge/`
 11. `README.md` — project overview
 12. `SETUP_GUIDE.md` — environment and tool setup
 13. `docs/DEV_LOG.md` — initialized with this session's summary
@@ -208,7 +210,7 @@ When resuming work on an active project (rather than designing a new one), follo
 - Update `handoffs/[project-name].md` — mark the sub-phase complete, update current state. Do this proactively without being asked. Low token cost, high resilience value: if the session crashes, the next session has a clean restart point.
 
 ### After each completed SA sub-phase, only if something new was learned:
-- Append to `knowledge/lessons-learned.md` — technical patterns, gotchas, resolution steps worth remembering across projects.
+- Capture the lesson in two steps: write the full entry at the top of the matching topic file in `knowledge/lessons/`, then update the one-line rule in `knowledge/lessons-learned.md`: add the date to an existing rule if one covers it, or add a new line if none does. Keep `lessons-learned.md` under 25 KB, because it loads every session.
 
 ### Less frequently (end of a full phase or when something materially changes):
 - Update `solutions/index.md` if the project's tech stack or scope changed.
@@ -239,7 +241,7 @@ Also update `handoffs/studio.md` to add the new project to the active projects t
 Ask the user: "Did anything come up in this session that's worth capturing for future reference? This could be business context I should remember, or lessons about how something works that would help next time."
 
 If yes, append entries to the appropriate file:
-- `knowledge/lessons-learned.md` for technical patterns, gotchas, integration quirks
+- `knowledge/lessons/` plus its one-line rule in `knowledge/lessons-learned.md`, for technical patterns, gotchas, integration quirks
 - `knowledge/business-context.md` for organizational understanding, workflow insights, team dynamics
 
 ### 4. Ask About Org Profile Updates

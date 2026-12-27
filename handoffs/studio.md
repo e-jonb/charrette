@@ -28,7 +28,7 @@ Remote: [your repo URL, once created]
 ## Session Conventions
 
 - **Per-project handoff files** — each project has its own file in `handoffs/`. Don't write to other projects' handoff files.
-- **Simultaneous sessions are safe** as long as each session only touches its own `handoffs/[project].md`. The shared Studio files (`solutions/index.md`, `lessons-learned.md`, `organization-profile.md`) are still collision risks — serialize those updates when running parallel sessions.
+- **Simultaneous sessions are safe** as long as each session only touches its own `handoffs/[project].md`. The shared Studio files (`solutions/index.md`, `lessons-learned.md` and `knowledge/lessons/`, `organization-profile.md`) are still collision risks – serialize those updates when running parallel sessions.
 - **Resume prompt format:** "I'm resuming Studio work on [Project]. Read handoffs/[project].md for context."
 
 ---
@@ -38,7 +38,7 @@ Remote: [your repo URL, once created]
 [Track ideas for improving how you use charrette here. Examples:]
 - [ ] Fill in organization-profile.md with your tech stack defaults
 - [ ] Complete first architecture session and verify output quality
-- [ ] Add first real lesson to knowledge/lessons-learned.md
+- [ ] Add first real lesson: full entry in knowledge/lessons/, one-line rule in knowledge/lessons-learned.md
 
 ---
 

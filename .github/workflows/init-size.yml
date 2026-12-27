@@ -1,0 +1,17 @@
+name: Session init size
+
+# Fails when a file that every Studio session loads has outgrown its cap.
+# For this Studio repo only. Generated solution repos do not need it.
+#
+# The GitLab equivalent is in templates/ci/. Keep exactly one live.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/check-init-size.sh

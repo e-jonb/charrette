@@ -1,0 +1,12 @@
+# Session init size check for GitLab CI.
+#
+# HOW TO USE THIS: copy the job below into this Studio repo's .gitlab-ci.yml,
+# next to the md-conventions job, then delete .github/. For the Studio repo
+# only: generated solution repos do not need it.
+
+init-size:
+  image: alpine:3
+  before_script:
+    - apk add --no-cache bash
+  script:
+    - ./scripts/check-init-size.sh

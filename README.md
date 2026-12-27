@@ -94,10 +94,13 @@ charrette maintains its own knowledge base across sessions:
 
 - `solutions/index.md` — registry of all solutions you've designed
 - `handoffs/[project].md` — per-project state so you can resume any session cold
-- `knowledge/lessons-learned.md` — technical patterns and gotchas captured across projects
+- `knowledge/lessons-learned.md` – one line per lesson, loaded every session
+- `knowledge/lessons/` – the full lesson entries by topic, opened when they matter
 - `knowledge/business-context.md` — organizational context that surfaces over time
 
 The Chief Architect updates these files after every session. Future sessions load them automatically, so you're never re-explaining your stack preferences or re-learning lessons from past projects.
+
+These files grow as you use them, and one that gets too big stops loading. `scripts/check-init-size.sh` runs at session start and in CI to catch that early, and the Chief Architect tells you if anything didn't load.
 
 ---
 
@@ -111,7 +114,7 @@ The Chief Architect updates these files after every session. Future sessions loa
 - How to handle tools designed for user-now vs. user-later
 - When and how to archive a development roadmap as it grows
 
-**These are opinionated.** If any of them don't fit how you work, edit or remove them. They live in `knowledge/lessons-learned.md` — just delete the entries you disagree with. They're there as a useful starting point, not gospel.
+**These are opinionated.** If any of them don't fit how you work, edit or remove them. Each one is a line in `knowledge/lessons-learned.md` and a full entry in `knowledge/lessons/` – delete both for any you disagree with. They're there as a useful starting point, not gospel.
 
 ---
 
@@ -149,7 +152,7 @@ charrette supports three workspace types out of the box. Configure yours in `doc
 
 ## Contributing
 
-PRs welcome. If you've built something with charrette and learned something worth capturing, consider opening a PR to add it to the starter `lessons-learned.md`.
+PRs welcome. If you've built something with charrette and learned something worth capturing, consider opening a PR to add it to the starter lessons: the full entry in `knowledge/lessons/`, plus its one-line rule in `knowledge/lessons-learned.md`.
 
 ---
 
